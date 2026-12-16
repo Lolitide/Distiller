@@ -21,6 +21,10 @@ export const ROUTE_CLOUD_FIELDS: string = 'CloudFieldsPage';
 export const ROUTE_RECYCLE_BIN: string = 'RecycleBinPage';
 /** 关于页（设置 → 知了与隐私说明）：版本 / 隐私说明 / 重看引导 / 备案号 */
 export const ROUTE_ABOUT: string = 'AboutPage';
+/** 账号登录页（设置页未登录名片 / 启动引导登录） */
+export const ROUTE_LOGIN: string = 'LoginPage';
+/** 账号详情页（设置页已登录名片） */
+export const ROUTE_ACCOUNT_DETAIL: string = 'AccountDetailPage';
 
 /**
  * 导航栈在 `AppStorage` 里的键。

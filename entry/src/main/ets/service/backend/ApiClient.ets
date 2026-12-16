@@ -26,21 +26,23 @@ export const PARSE_READ_TIMEOUT: number = 120000;
 const ERR_TIMEOUT: number = 2300028;
 
 export class ApiClient {
-  static async get<T>(path: string, readTimeoutMs: number = READ_TIMEOUT): Promise<ApiResult<T>> {
-    return await ApiClient.request<T>(http.RequestMethod.GET, path, '', readTimeoutMs);
+  static async get<T>(path: string, readTimeoutMs: number = READ_TIMEOUT,
+    bearer: string = ''): Promise<ApiResult<T>> {
+    return await ApiClient.request<T>(http.RequestMethod.GET, path, '', readTimeoutMs, bearer);
   }
 
   static async post<T>(path: string, body: Record<string, Object>,
-    readTimeoutMs: number = READ_TIMEOUT): Promise<ApiResult<T>> {
-    return await ApiClient.request<T>(http.RequestMethod.POST, path, JSON.stringify(body), readTimeoutMs);
+    readTimeoutMs: number = READ_TIMEOUT, bearer: string = ''): Promise<ApiResult<T>> {
+    return await ApiClient.request<T>(http.RequestMethod.POST, path, JSON.stringify(body), readTimeoutMs, bearer);
   }
 
-  static async del<T>(path: string, readTimeoutMs: number = READ_TIMEOUT): Promise<ApiResult<T>> {
-    return await ApiClient.request<T>(http.RequestMethod.DELETE, path, '', readTimeoutMs);
+  static async del<T>(path: string, readTimeoutMs: number = READ_TIMEOUT,
+    bearer: string = ''): Promise<ApiResult<T>> {
+    return await ApiClient.request<T>(http.RequestMethod.DELETE, path, '', readTimeoutMs, bearer);
   }
 
   private static async request<T>(method: http.RequestMethod, path: string,
-    body: string, readTimeoutMs: number = READ_TIMEOUT): Promise<ApiResult<T>> {
+    body: string, readTimeoutMs: number = READ_TIMEOUT, bearer: string = ''): Promise<ApiResult<T>> {
     const url: string = BackendConfig.baseUrl + path;
     if (BackendConfig.baseUrl.length === 0) {
       return {
@@ -56,6 +58,9 @@ export class ApiClient {
     }
     if (BackendConfig.token.length > 0) {
       headers['X-Device-Token'] = BackendConfig.token;
+    }
+    if (bearer.length > 0) {
+      headers['Authorization'] = 'Bearer ' + bearer;
     }
 
     const req: http.HttpRequest = http.createHttp();
