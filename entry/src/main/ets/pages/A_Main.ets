@@ -82,6 +82,8 @@ struct A_Main {
   @Local showOnboarding: boolean = false;
   /** 首次打开 App 的全蓝登录页：未登录且未选过“暂不登录”时作为第一屏出现一次 */
   @Local showLoginGuide: boolean = false;
+  /** 登录成功/暂不登录后，等待引导视频预加载完成再撤掉登录页，期间不显示蓝色预热层 */
+  @Local loginHandoffBusy: boolean = false;
   /**
    * 首次引导前的启动预热：显示蓝色 logo 背景，等 4 段教程视频都准备好的再切引导页。
    * 只在「确实要显示引导」时才为 true，老用户不会看到这个中间层。
@@ -202,6 +204,12 @@ struct A_Main {
     }
     this.onboardingLoading = false;
     this.showOnboarding = true;
+    // 登录页仍在最上层时，引导已完成预加载：此刻同时撤掉登录页，直接进入引导，不让蓝色预热层见光。
+    if (this.loginHandoffBusy) {
+      this.loginHandoffBusy = false;
+      this.showLoginGuide = false;
+      this.pullForwarded();
+    }
   }
 
   /** 从 QQ/其他 App 回到前台：取走「转发给机器人」的文本 */
@@ -455,6 +463,9 @@ struct A_Main {
 
   /** 登录成功或点“暂不登录”：都只在本机记一次；随后无缝衔接到原有首启功能引导。 */
   private async finishLoginGuide(): Promise<void> {
+    if (this.loginHandoffBusy) {
+      return;
+    }
     const context: common.Context | undefined = this.getUIContext().getHostContext();
     if (context !== undefined) {
       AccountStore.instance().markGuideSeen(context);
@@ -468,8 +479,11 @@ struct A_Main {
       }
     }
     if (!firstLaunchDone && this.shareParseKey === 0) {
-      // 关键顺序：先把引导页和纯蓝预加载层挂好（仍在登录页下面），最后才撤登录页。
+      // 关键顺序：先把引导页和预热层挂好（仍在登录页下面），但登录页保持不动；
+      // 等预热完成的回调里再一次性切到引导页，避免中间露出纯蓝背景。
+      this.loginHandoffBusy = true;
       this.startOnboardingPreload(true);
+      return;
     }
     this.showLoginGuide = false;
     this.pullForwarded();
@@ -956,6 +970,7 @@ struct A_Main {
       // 首次打开 App 的登录页：优先于原有功能引导，作为第一屏全屏显示；可跳过一次。
       if (this.showLoginGuide) {
         A_Login({
+          handoffBusy: this.loginHandoffBusy,
           onSuccess: () => {
             this.finishLoginGuide();
           },

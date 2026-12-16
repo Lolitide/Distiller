@@ -226,14 +226,23 @@ export struct B_AccountDetail {
   actions() {
     Column({ space: Theme.GAP_M }) {
       Button({ type: ButtonType.Capsule, stateEffect: true }) {
-        Text(this.leaving ? '正在退出…' : '退出登录')
-          .fontSize($r('sys.float.ohos_id_text_size_button1'))
-          .fontWeight(FontWeight.Medium)
-          .fontColor(this.themeStore.scheme.onErrorContainer)
+        Row({ space: Theme.GAP_S }) {
+          SymbolGlyph($r('sys.symbol.power'))
+            .fontSize(20)
+            .fontWeight(FontWeight.Medium)
+            .fontColor([this.themeStore.scheme.onError])
+          Text(this.leaving ? '正在退出…' : '退出登录')
+            .fontSize($r('sys.float.ohos_id_text_size_button1'))
+            .fontWeight(FontWeight.Medium)
+            .fontColor(this.themeStore.scheme.onError)
+        }
+        .alignItems(VerticalAlign.Center)
+        .justifyContent(FlexAlign.Center)
       }
       .width('100%')
       .height(ACTION_HEIGHT_VP)
-      .backgroundColor(this.themeStore.scheme.errorContainer)
+      // 深红底 + 白字白图标：危险操作更醒目。
+      .backgroundColor(this.themeStore.scheme.error)
       .borderRadius(ACTION_HEIGHT_VP / 2)
       .enabled(!this.leaving)
       .id('logoutAccountButton')

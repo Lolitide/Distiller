@@ -9,7 +9,8 @@
  */
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
-import { HuaweiLoginConfirmation } from './HuaweiLoginConfirmation';
+import { authentication } from '@kit.AccountKit';
+import { util } from '@kit.ArkTS';
 import { Theme, ThemeStore } from '../utils/Theme';
 import { WindowInsets } from '../utils/WindowInsets';
 import { AccountService } from '../service/auth/AccountService';
@@ -20,12 +21,16 @@ import { PrivacyPolicyText } from './PrivacyPolicyText';
 const SHEET_NONE: number = 0;
 const SHEET_TERMS: number = 1;
 const SHEET_PRIVACY: number = 2;
+const SHEET_TEST: number = 3;
+const SHEET_HUAWEI_CONFIRM: number = 4;
 
 const PAGE_SIDE_VP: number = 24;
 const CONTENT_TOP_VP: number = 170;
 const LOGO_SIZE_VP: number = 88;
 const LOGO_RADIUS_VP: number = 22;
 const BUTTON_HEIGHT_VP: number = 54;
+const INPUT_HEIGHT_VP: number = 48;
+const SUBMIT_HEIGHT_VP: number = 48;
 const HEADING_TOP_VP: number = 32;
 const BUTTON_TOP_VP: number = 62;
 
@@ -33,6 +38,8 @@ const BUTTON_TOP_VP: number = 62;
 export struct AccountEntryScreen {
   /** 设置页用户名片进入时显示左上角返回按钮；首次打开 App 的首屏不显示 */
   @Param showBack: boolean = false;
+  /** 登录完成、等待上层切换引导时的过渡态 */
+  @Param handoffBusy: boolean = false;
   @Event onSuccess: () => void = () => {};
   @Event onSkip: () => void = () => {};
   @Event onBack: () => void = () => {};
@@ -44,7 +51,13 @@ export struct AccountEntryScreen {
   @Local errorMessage: string = '';
   @Local sheetShown: boolean = false;
   @Local sheetMode: number = SHEET_NONE;
-  @Local showHuaweiPanel: boolean = false;
+  @Local huaweiAuthBusy: boolean = false;
+  @Local testUsername: string = '';
+  @Local testPassword: string = '';
+  @Local testBusy: boolean = false;
+  @Local testError: string = '';
+  /** 用户已在本页自定义确认半模态点击“确定使用华为账号登录”，等半模态收起后再拉起官方授权 */
+  private pendingHuaweiAuth: boolean = false;
 
   aboutToAppear(): void {
     this.statusBarVp = this.getUIContext().px2vp(WindowInsets.topPxCached());
@@ -71,6 +84,9 @@ export struct AccountEntryScreen {
     }
     if (this.sheetMode === SHEET_PRIVACY) {
       return '隐私政策';
+    }
+    if (this.sheetMode === SHEET_TEST) {
+      return '测试账号登录';
     }
     return '';
   }
@@ -113,9 +129,9 @@ export struct AccountEntryScreen {
     }
   }
 
-  /** 点击主题化华为按钮：先拉起 Account Kit 官方半模态 LoginPanel，确认后才继续登录。 */
+  /** 点击主题化华为按钮：先弹出本页自定义确认半模态（不重复勾选），确认后再调用 Account Kit 官方登录请求。 */
   private startHuaweiLogin(): void {
-    if (this.busy) {
+    if (this.busy || this.handoffBusy || this.huaweiAuthBusy) {
       return;
     }
     if (!this.agreed) {
@@ -123,25 +139,68 @@ export struct AccountEntryScreen {
       return;
     }
     this.errorMessage = '';
-    this.showHuaweiPanel = true;
+    this.sheetMode = SHEET_HUAWEI_CONFIRM;
+    this.sheetShown = true;
   }
 
-  private onHuaweiPanelAuthorized(code: string): void {
-    this.showHuaweiPanel = false;
-    if (code.length > 0) {
-      this.completeHuaweiLogin(code);
-    } else {
-      this.errorMessage = '未获取到华为账号授权码，请重试';
+  /** 自定义半模态里点“确定使用华为账号登录” */
+  private confirmHuaweiLogin(): void {
+    if (this.huaweiAuthBusy || this.handoffBusy) {
+      return;
+    }
+    this.pendingHuaweiAuth = true;
+    this.sheetShown = false;
+  }
+
+  /**
+   * 自定义确认半模态收起后，调用 Account Kit 官方登录请求（自定义按钮登录）。
+   * 外层已经完成协议勾选与确认，这里无需再让用户勾选；若系统需要华为账号登录/授权，
+   * 仍由华为官方页面完成，成功后只拿一次性授权码交给后端。
+   */
+  private startHuaweiAuthorization(): void {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    if (context === undefined) {
+      this.errorMessage = '无法读取应用上下文，请重试';
+      return;
+    }
+    this.errorMessage = '';
+    this.huaweiAuthBusy = true;
+    try {
+      const request: authentication.LoginWithHuaweiIDRequest =
+        new authentication.HuaweiIDProvider().createLoginWithHuaweiIDRequest();
+      request.forceLogin = true;
+      request.state = util.generateRandomUUID();
+      const expectedState: string = request.state;
+      new authentication.AuthenticationController(context).executeRequest(request)
+        .then((response: authentication.AuthenticationResponse) => {
+          this.huaweiAuthBusy = false;
+          const loginResponse: authentication.LoginWithHuaweiIDResponse =
+            response as authentication.LoginWithHuaweiIDResponse;
+          const receivedState: string = loginResponse.state || '';
+          if (expectedState !== receivedState) {
+            this.errorMessage = '华为账号授权校验失败，请重试';
+            return;
+          }
+          const code: string | undefined = loginResponse.data !== undefined
+            ? loginResponse.data.authorizationCode : undefined;
+          if (code !== undefined && code.length > 0) {
+            this.completeHuaweiLogin(code);
+          } else {
+            this.errorMessage = '未获取到华为账号授权码，请重试';
+          }
+        })
+        .catch((error: BusinessError) => {
+          this.huaweiAuthBusy = false;
+          this.handleHuaweiError(error);
+        });
+    } catch (error) {
+      this.huaweiAuthBusy = false;
+      this.handleHuaweiError(error as BusinessError);
     }
   }
 
-  private onHuaweiPanelError(error: BusinessError): void {
-    this.showHuaweiPanel = false;
-    this.handleHuaweiError(error);
-  }
-
   private async completeHuaweiLogin(code: string): Promise<void> {
-    if (this.busy) {
+    if (this.busy || this.handoffBusy) {
       return;
     }
     if (!this.agreed) {
@@ -164,28 +223,46 @@ export struct AccountEntryScreen {
     }
   }
 
-  /** 右上角测试账号一键登录：先过协议门禁，再请求后端只签发预置公共测试账号。 */
-  private async loginTestAccount(): Promise<void> {
-    if (this.busy) {
+  private openTestLogin(): void {
+    if (this.busy || this.handoffBusy) {
+      return;
+    }
+    this.testUsername = '';
+    this.testPassword = '';
+    this.testError = '';
+    this.sheetMode = SHEET_TEST;
+    this.sheetShown = true;
+  }
+
+  /** 测试账号半模态提交：必须已同意协议、账号密码非空，并由后端校验密码通过后才建立会话。 */
+  private async submitTestLogin(): Promise<void> {
+    if (this.testBusy || this.handoffBusy) {
       return;
     }
     if (!this.agreed) {
-      this.showAgreementRequired();
+      this.testError = '请先关闭弹窗，勾选并同意用户协议和隐私政策';
+      return;
+    }
+    const username: string = this.testUsername.trim();
+    if (username.length === 0 || this.testPassword.length === 0) {
+      this.testError = '请输入测试账号和密码';
       return;
     }
     const context: common.Context | undefined = this.getUIContext().getHostContext();
     if (context === undefined) {
-      this.errorMessage = '无法读取应用上下文，请重试';
+      this.testError = '无法读取应用上下文，请重试';
       return;
     }
-    this.busy = true;
-    this.errorMessage = '';
-    const res: AccountActionResult = await AccountService.loginWithTestAccount(context);
-    this.busy = false;
+    this.testBusy = true;
+    this.testError = '';
+    const res: AccountActionResult = await AccountService.loginWithPassword(username, this.testPassword, context);
+    this.testBusy = false;
     if (res.ok) {
+      this.testPassword = '';
+      this.sheetShown = false;
       this.onSuccess();
     } else {
-      this.errorMessage = res.message;
+      this.testError = res.message;
     }
   }
 
@@ -234,7 +311,7 @@ export struct AccountEntryScreen {
     .padding({ left: Theme.GAP_L, right: Theme.GAP_L })
     .backgroundColor(this.themeStore.scheme.primary)
     .borderRadius(BUTTON_HEIGHT_VP / 2)
-    .enabled(!this.busy)
+    .enabled(!this.busy && !this.handoffBusy && !this.huaweiAuthBusy)
     .id('entryHuaweiLoginButton')
     .onClick(() => {
       this.startHuaweiLogin();
@@ -277,7 +354,7 @@ export struct AccountEntryScreen {
         .margin({ top: Theme.GAP_S })
         .id('entryLoginError')
     }
-    if (this.busy) {
+    if (this.busy || this.huaweiAuthBusy) {
       LoadingProgress()
         .width(24)
         .height(24)
@@ -333,24 +410,156 @@ export struct AccountEntryScreen {
   }
 
   @Builder
-  sheetContent() {
-    Scroll() {
-      Column() {
-        if (this.sheetMode === SHEET_TERMS) {
-          UserAgreementText()
-        } else {
-          PrivacyPolicyText({ showIntro: true })
-        }
-        Row().width('100%').height(24)
+  testLoginForm() {
+    Column({ space: Theme.GAP_M }) {
+      Text('仅供公共体验使用，不代表华为官方账号。')
+        .fontSize($r('sys.float.ohos_id_text_size_body3'))
+        .fontColor(this.themeStore.scheme.onSurfaceVariant)
+        .width('100%')
+        .lineHeight(18)
+
+      TextInput({ text: this.testUsername, placeholder: '请输入测试账号' })
+        .width('100%')
+        .height(INPUT_HEIGHT_VP)
+        .fontSize($r('sys.float.ohos_id_text_size_body1'))
+        .fontColor(this.themeStore.scheme.onSurface)
+        .placeholderColor(this.themeStore.scheme.onSurfaceVariant)
+        .backgroundColor(this.themeStore.scheme.surfaceContainerHigh)
+        .borderRadius(12)
+        .maxLength(64)
+        .id('testAccountUsername')
+        .onChange((value: string) => {
+          this.testUsername = value;
+          this.testError = '';
+        })
+
+      TextInput({ text: this.testPassword, placeholder: '请输入测试密码' })
+        .width('100%')
+        .height(INPUT_HEIGHT_VP)
+        .fontSize($r('sys.float.ohos_id_text_size_body1'))
+        .fontColor(this.themeStore.scheme.onSurface)
+        .placeholderColor(this.themeStore.scheme.onSurfaceVariant)
+        .backgroundColor(this.themeStore.scheme.surfaceContainerHigh)
+        .borderRadius(12)
+        .type(InputType.Password)
+        .maxLength(128)
+        .enterKeyType(EnterKeyType.Done)
+        .id('testAccountPassword')
+        .onChange((value: string) => {
+          this.testPassword = value;
+          this.testError = '';
+        })
+        .onSubmit(() => {
+          this.submitTestLogin();
+        })
+
+      if (this.testError.length > 0) {
+        Text(this.testError)
+          .fontSize($r('sys.float.ohos_id_text_size_body2'))
+          .fontColor(this.themeStore.scheme.error)
+          .width('100%')
+          .lineHeight(20)
+          .id('testAccountError')
+      }
+
+      Button({ type: ButtonType.Capsule, stateEffect: true }) {
+        Text(this.testBusy ? '登录中…' : '确认登录')
+          .fontSize($r('sys.float.ohos_id_text_size_button1'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.themeStore.scheme.onPrimary)
       }
       .width('100%')
-      .padding({ left: 20, right: 20, top: 4 })
-      .alignItems(HorizontalAlign.Start)
+      .height(SUBMIT_HEIGHT_VP)
+      .backgroundColor(this.themeStore.scheme.primary)
+      .borderRadius(SUBMIT_HEIGHT_VP / 2)
+      .enabled(!this.testBusy && !this.handoffBusy)
+      .id('testAccountLoginButton')
+      .onClick(() => {
+        this.submitTestLogin();
+      })
     }
     .width('100%')
-    .height('100%')
-    .scrollBar(BarState.Auto)
-    .edgeEffect(EdgeEffect.Spring)
+    .padding({ left: 20, right: 20, top: 8, bottom: 24 })
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  huaweiConfirmForm() {
+    Column({ space: Theme.GAP_M }) {
+      Image($r('app.media.app_icon_panel'))
+        .width(56)
+        .height(56)
+        .borderRadius(14)
+        .objectFit(ImageFit.Contain)
+        .draggable(false)
+
+      Text('知了')
+        .fontSize(18)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(this.themeStore.scheme.onSurface)
+
+      Text('登录后可开启 AI 总结功能，高效记事')
+        .fontSize($r('sys.float.ohos_id_text_size_body3'))
+        .fontColor(this.themeStore.scheme.onSurfaceVariant)
+        .textAlign(TextAlign.Center)
+        .width('100%')
+
+      Button({ type: ButtonType.Capsule, stateEffect: true }) {
+        Text('确定使用华为账号登录')
+          .fontSize($r('sys.float.ohos_id_text_size_button1'))
+          .fontWeight(FontWeight.Medium)
+          .fontColor(this.themeStore.scheme.onPrimary)
+          .maxLines(1)
+      }
+      .width('100%')
+      .height(BUTTON_HEIGHT_VP)
+      .backgroundColor(this.themeStore.scheme.primary)
+      .borderRadius(BUTTON_HEIGHT_VP / 2)
+      .enabled(!this.huaweiAuthBusy && !this.handoffBusy)
+      .id('huaweiConfirmLoginButton')
+      .onClick(() => {
+        this.confirmHuaweiLogin();
+      })
+
+      // 外层登录页已完成协议勾选与阅读；这里只保留说明文字，不再重复要求勾选。
+      Text('账号仅用于核验华为账号身份，不获取头像、昵称或手机号')
+        .fontSize($r('sys.float.ohos_id_text_size_body3'))
+        .fontColor(this.themeStore.scheme.onSurfaceVariant)
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .lineHeight(19)
+        .id('huaweiConfirmNotice')
+    }
+    .width('100%')
+    .padding({ left: 20, right: 20, top: 4, bottom: 28 })
+    .alignItems(HorizontalAlign.Center)
+  }
+
+  @Builder
+  sheetContent() {
+    if (this.sheetMode === SHEET_TEST) {
+      this.testLoginForm()
+    } else if (this.sheetMode === SHEET_HUAWEI_CONFIRM) {
+      this.huaweiConfirmForm()
+    } else {
+      Scroll() {
+        Column() {
+          if (this.sheetMode === SHEET_TERMS) {
+            UserAgreementText()
+          } else {
+            PrivacyPolicyText({ showIntro: true })
+          }
+          Row().width('100%').height(24)
+        }
+        .width('100%')
+        .padding({ left: 20, right: 20, top: 4 })
+        .alignItems(HorizontalAlign.Start)
+      }
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Auto)
+      .edgeEffect(EdgeEffect.Spring)
+    }
   }
 
   build() {
@@ -377,7 +586,7 @@ export struct AccountEntryScreen {
             .margin({ top: HEADING_TOP_VP })
             .id('loginHeading')
 
-          Text('登录后可启 AI 总结功能，高效记事')
+          Text('登录后可开启 AI 总结功能，高效记事')
             .fontSize($r('sys.float.ohos_id_text_size_body2'))
             .fontColor(this.themeStore.scheme.onSurfaceVariant)
             .textAlign(TextAlign.Center)
@@ -439,7 +648,7 @@ export struct AccountEntryScreen {
             .padding({ left: 12, right: 12, top: 6, bottom: 6 })
             .id('entryTestLoginLink')
             .onClick(() => {
-              this.loginTestAccount();
+              this.openTestLogin();
             })
         }
         .width('100%')
@@ -449,37 +658,25 @@ export struct AccountEntryScreen {
       .width('100%')
       .height('100%')
 
-      if (this.showHuaweiPanel) {
-        HuaweiLoginConfirmation({
-          onAuthorizationCode: (code: string) => {
-            this.onHuaweiPanelAuthorized(code);
-          },
-          onError: (error: BusinessError) => {
-            this.onHuaweiPanelError(error);
-          },
-          onDismiss: () => {
-            this.showHuaweiPanel = false;
-          },
-          onAgreementChange: (accepted: boolean) => {
-            this.agreed = accepted;
-            if (accepted) {
-              this.errorMessage = '';
-            }
-          }
-        })
-      }
     }
     .width('100%')
     .height('100%')
     .bindSheet(this.sheetShown!!, this.sheetContent(), {
       title: { title: this.sheetTitle },
       preferType: SheetType.BOTTOM,
-      height: SheetSize.LARGE,
+      height: this.sheetMode === SHEET_TEST || this.sheetMode === SHEET_HUAWEI_CONFIRM
+        ? SheetSize.FIT_CONTENT : SheetSize.LARGE,
       showClose: true,
       dragBar: true,
       onDisappear: () => {
+        this.testPassword = '';
+        this.testError = '';
         this.sheetShown = false;
         this.sheetMode = SHEET_NONE;
+        if (this.pendingHuaweiAuth) {
+          this.pendingHuaweiAuth = false;
+          this.startHuaweiAuthorization();
+        }
       }
     })
   }

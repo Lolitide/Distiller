@@ -7,11 +7,14 @@ import { AccountEntryScreen } from '../components/AccountEntryScreen';
 
 @ComponentV2
 export struct A_Login {
+  /** 登录完成、等待引导页准备好的过渡态：保持登录页显示并禁用重复操作 */
+  @Param handoffBusy: boolean = false;
   @Event onSuccess: () => void = () => {};
   @Event onSkip: () => void = () => {};
 
   build() {
     AccountEntryScreen({
+      handoffBusy: this.handoffBusy,
       onSuccess: () => {
         this.onSuccess();
       },

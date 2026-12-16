@@ -22,19 +22,18 @@ export struct AccountAvatar {
         Text(this.initial)
           .fontSize(this.avatarSize * 0.4)
           .fontWeight(FontWeight.Medium)
-          .fontColor(this.themeStore.scheme.onPrimaryContainer)
+          .fontColor(this.themeStore.scheme.onPrimary)
       } else {
         SymbolGlyph($r('sys.symbol.person'))
           .fontSize(this.avatarSize * 0.46)
-          .fontColor([this.themeStore.scheme.onSurfaceVariant])
+          .fontColor([this.themeStore.scheme.onPrimary])
       }
     }
     .width(this.avatarSize)
     .height(this.avatarSize)
     .borderRadius(this.avatarSize / 2)
-    .backgroundColor(this.loggedIn
-      ? this.themeStore.scheme.primaryContainer
-      : this.themeStore.scheme.surfaceContainerHighest)
+    // 深色主题底 + 白字/白色人形图标，与设置页名片和账号详情统一。
+    .backgroundColor(this.themeStore.scheme.primary)
     .clip(true)
   }
 }

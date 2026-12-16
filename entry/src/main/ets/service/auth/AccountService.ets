@@ -91,16 +91,6 @@ export class AccountService {
     return result(false, failureMessage<AccountSessionData>(res));
   }
 
-  /** 登录页右上角“测试账号登录 >”一键进入公共体验账号，不要求客户端持有测试密码。 */
-  static async loginWithTestAccount(context: common.Context): Promise<AccountActionResult> {
-    const res: ApiResult<AccountSessionData> = await AccountApi.loginTest();
-    if (res.ok && res.data !== undefined) {
-      AccountStore.instance().setSession(context, res.data);
-      return result(true, '登录成功');
-    }
-    return result(false, failureMessage<AccountSessionData>(res));
-  }
-
   static async refreshProfile(context: common.Context): Promise<AccountActionResult> {
     const store: AccountStore = AccountStore.instance();
     if (!store.hasSession()) {

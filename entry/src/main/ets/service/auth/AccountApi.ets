@@ -33,13 +33,6 @@ export class AccountApi {
     }, AUTH_TIMEOUT_MS);
   }
 
-  /** 公共测试体验：只签发服务端预置的内部测试账号，不需要也不需要传用户名/密码。 */
-  static async loginTest(): Promise<ApiResult<AccountSessionData>> {
-    return await ApiClient.post<AccountSessionData>(BASE + '/test', {
-      'device_name': 'HarmonyOS 手机'
-    }, AUTH_TIMEOUT_MS);
-  }
-
   static async me(token: string): Promise<ApiResult<AccountMeData>> {
     return await ApiClient.get<AccountMeData>(BASE + '/me', AUTH_TIMEOUT_MS, token);
   }
