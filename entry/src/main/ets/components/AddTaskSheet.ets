@@ -38,6 +38,7 @@ import { AddTaskScreenshotPicker } from './AddTaskScreenshotPicker';
 import { AddTaskStepsPreview } from './AddTaskStepsPreview';
 import { AddTaskSource, AddTaskSourceTabs } from './AddTaskSourceTabs';
 import { AddTaskTextInput } from './AddTaskTextInput';
+import { AccountStore } from '../viewmodel/AccountStore';
 
 /** 标题行左右内边距（vp）：与下面内容区对齐（官方 `padding_level8` = 16vp） */
 const HEADER_SIDE_PADDING_VP: number = 16;
@@ -358,6 +359,10 @@ export struct AddTaskSheet {
    *  3. 解析在后台跑，结果回来后原地回填这张卡。
    */
   private startBackgroundAiSummarize(): void {
+    if (!AccountStore.instance().hasSession()) {
+      this.toast('使用 AI 总结 前请先登录');
+      return;
+    }
     const isShot: boolean = this.draft.sourceTab === AddTaskSource.SCREENSHOT;
     if (isShot) {
       if (this.draft.imageUri.length === 0) {

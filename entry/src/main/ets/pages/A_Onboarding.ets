@@ -25,6 +25,7 @@ import { M3Switch } from '../components/M3Switch';
 import { RelayApi } from '../service/backend/RelayApi';
 import { apiErrorMessage } from '../service/backend/BackendTypes';
 import { BackendConfig } from '../service/backend/BackendConfig';
+import { AccountStore } from '../viewmodel/AccountStore';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'Onboarding';
@@ -56,6 +57,7 @@ export struct A_Onboarding {
   @Event onFinish: () => void = () => {
   };
   @Local themeStore: ThemeStore = ThemeStore.instance();
+  @Local accountStore: AccountStore = AccountStore.instance();
   /** 两条可选通道默认关闭：不点就不申请权限 */
   @Local notifyOn: boolean = false;
   @Local calendarOn: boolean = false;
@@ -148,6 +150,20 @@ export struct A_Onboarding {
       return;
     }
     this.restartVideos();
+  }
+
+  @Computed
+  get loggedIn(): boolean {
+    return this.accountStore.hasSession();
+  }
+
+  /** 引导页第三页“现在绑定”：未登录时灰显，但仍响应点击并提示先登录。 */
+  private tryExpandBinding(): void {
+    if (!this.loggedIn && !this.bound) {
+      this.toast('绑定 QQ Bot 前请先登录');
+      return;
+    }
+    this.expandBinding();
   }
 
   /** 展开绑定模块：先用预估高度撑开，等动画结束后按内容实测高度收紧 */
@@ -970,9 +986,12 @@ export struct A_Onboarding {
                     .layoutWeight(1)
                   Text(this.bound ? '已绑定' : '现在绑定')
                     .fontSize($r('sys.float.ohos_id_text_size_body2'))
-                    .fontColor(this.themeStore.scheme.primary)
+                    .fontColor(this.bound || this.loggedIn
+                      ? this.themeStore.scheme.primary
+                      : this.themeStore.scheme.onSurfaceVariant)
+                    .opacity(this.bound || this.loggedIn ? 1 : 0.55)
                     .onClick(() => {
-                      this.expandBinding();
+                      this.tryExpandBinding();
                     })
                 }
                 .width('100%')
