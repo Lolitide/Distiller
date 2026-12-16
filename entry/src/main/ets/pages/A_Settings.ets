@@ -36,6 +36,7 @@ import { PopupSelector } from '../components/PopupSelector';
 import { M3SegmentGroup, M3SegmentOption } from '../components/M3SegmentGroup';
 // 开关统一走 M3 取色的组件（`Toggle` 默认取系统蓝，见 M3Switch 顶部注释）
 import { M3Switch } from '../components/M3Switch';
+import { AccountCard } from '../components/AccountCard';
 import { Task } from '../model';
 import { TaskListStore } from '../viewmodel/TaskListStore';
 import { NAV_STACK_KEY, ROUTE_ABOUT, ROUTE_CLOUD_FIELDS, ROUTE_PRIVACY_POLICY, ROUTE_RECYCLE_BIN } from '../viewmodel/TaskNavParams';
@@ -1271,6 +1272,13 @@ export struct A_Settings {
       Scroll() {
         
       Column() {
+
+        // ⓪ 用户名片：未登录进登录页，已登录进账号详情（状态由 AccountStore 驱动）
+        Column() {
+          AccountCard()
+        }
+        .width('100%')
+        .margin({ bottom: SECTION_GAP_VP })
 
         // ① 视觉个性化
         this.sectionTitle('视觉个性化')

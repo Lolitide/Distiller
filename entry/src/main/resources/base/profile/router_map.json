@@ -29,6 +29,16 @@
       "name": "AboutPage",
       "pageSourceFile": "src/main/ets/pages/B_About.ets",
       "buildFunction": "AboutPageBuilder"
+    },
+    {
+      "name": "LoginPage",
+      "pageSourceFile": "src/main/ets/pages/B_Login.ets",
+      "buildFunction": "LoginPageBuilder"
+    },
+    {
+      "name": "AccountDetailPage",
+      "pageSourceFile": "src/main/ets/pages/B_AccountDetail.ets",
+      "buildFunction": "AccountDetailPageBuilder"
     }
   ]
 }

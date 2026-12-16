@@ -124,6 +124,8 @@ export class Theme {
 
   /** 状态栏/导航条内容色（深色，亮色主题下才看得清） */
   static readonly STATUS_BAR_CONTENT: string = '#1A1A1A';
+  /** 全蓝启动/登录页上的系统栏内容色（浅色） */
+  static readonly STATUS_BAR_CONTENT_LIGHT: string = '#FFFFFF';
 
   /**
    * 给一个 `#RRGGBB` 主题色拼上 alpha，得到 `#AARRGGBB`。
