@@ -20,6 +20,7 @@ import { Theme, ThemeStore } from '../utils/Theme';
 import { SettingsRepository } from '../repository/SettingsRepository';
 import { PrivacyConsent } from '../service/system/PrivacyConsent';
 import { ShareIntake } from '../service/share/ShareIntake';
+import { AccountStore } from '../viewmodel/AccountStore';
 
 const DOMAIN = 0x0000;
 
@@ -40,9 +41,14 @@ export default class EntryAbility extends UIAbility {
     }
     // **首帧之前**把用户个性化设置读进来（同步），否则冷启动会「先默认色、再跳个性化」闪一下
     this.preloadThemeSettings();
+    // 账号会话同样在首帧前恢复：A_Main 据此决定是否展示可跳过的登录引导。
+    AccountStore.instance().init(this.context);
     // 隐私授权同样在首帧前灌好：服务层的 `PrivacyConsent.allowed()` 是**同步**判定，
     // 不能等异步读完首选项（否则冷启动头几秒 AI/云能力会"先允许再拒绝"）
     this.preloadPrivacyConsent();
+    // 平台托管侧（AGC「标准化隐私声明托管服务」）的签署记录才是权威值：撤回/重签可能发生在应用之外，
+    // 后台对齐一次本地门禁。查不到平台记录（模拟器 / hdc 调试包）时保持本地值，见 PrivacyConsent
+    PrivacyConsent.syncFromPlatform(this.context);
     // 系统分享拉起（冷启动）：拿到内容先暂存，A_Main 上树后取走
     ShareIntake.handleWant(want);
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onCreate');

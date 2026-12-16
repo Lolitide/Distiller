@@ -54,7 +54,8 @@
         "description": "$string:EntryAbility_desc",
         "icon": "$media:layered_image",
         "label": "$string:EntryAbility_label",
-        "startWindowIcon": "$media:startIcon",
+        // 冷启动背景保持全蓝；启动图标用透明占位，避免在登录页之前闪出 Z logo
+        "startWindowIcon": "$media:start_window_blank",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
         "skills": [

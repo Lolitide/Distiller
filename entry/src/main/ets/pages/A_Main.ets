@@ -21,6 +21,7 @@ import { SettingsRepository } from '../repository/SettingsRepository';
 import { SyncService } from '../service/cloud/SyncService';
 import { PushRegistrar } from '../service/cloud/PushRegistrar';
 import { NotificationService } from '../service/system/NotificationService';
+import { TaskMediaCleanupService } from '../service/system/TaskMediaCleanupService';
 import { BackendConfig } from '../service/backend/BackendConfig';
 import { candidateToTask } from '../service/backend/TaskMapper';
 import { ManualParseResult, ManualParseService } from '../service/cloud/ManualParseService';
@@ -32,6 +33,8 @@ import { ForwardPendingData, ForwardItem } from '../service/backend/BackendTypes
 import { ShareIntake, SharePayload, SHARE_KIND_IMAGE } from '../service/share/ShareIntake';
 import { AddTaskSource } from '../components/AddTaskSourceTabs';
 import { A_Onboarding } from './A_Onboarding';
+import { A_Login } from './A_Login';
+import { AccountStore } from '../viewmodel/AccountStore';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'A_Main';
@@ -77,6 +80,8 @@ struct A_Main {
   @Local shareParseKey: number = 0;
   /** 首次启动引导 */
   @Local showOnboarding: boolean = false;
+  /** 首次打开 App 的全蓝登录页：未登录且未选过“暂不登录”时作为第一屏出现一次 */
+  @Local showLoginGuide: boolean = false;
   /**
    * 首次引导前的启动预热：显示蓝色 logo 背景，等 4 段教程视频都准备好的再切引导页。
    * 只在「确实要显示引导」时才为 true，老用户不会看到这个中间层。
@@ -112,14 +117,31 @@ struct A_Main {
     this.syncGroupExpand();
     this.startBackend();
     this.setupShare();
-    this.setupOnboarding();
+    this.startupGate();
     this.pullForwarded();
     this.forwardTimer = setInterval(() => {
       this.pullForwarded();
     }, 15000);
   }
 
-  /** 首次启动：没看过引导就全屏覆盖；不阻塞列表初始化 */
+  /**
+   * 冷启动第一屏门禁：
+   *  · 未登录且从未跳过登录 → 先显示全蓝登录页，登录/暂不登录后再进入原有首启引导或主界面；
+   *  · 已登录或已经选过“暂不登录” → 直接走原有功能引导与主界面。
+   */
+  private startupGate(): void {
+    if (this.shareParseKey > 0) {
+      return;
+    }
+    const account: AccountStore = AccountStore.instance();
+    if (!account.hasSession() && !account.guideSeen) {
+      this.showLoginGuide = true;
+      return;
+    }
+    this.setupOnboarding();
+  }
+
+  /** 首次启动：没看过功能引导就全屏覆盖；不阻塞列表初始化 */
   private setupOnboarding(): void {
     if (this.shareParseKey > 0) {
       // 从分享冷启动：先处理分享，引导留到下次普通启动
@@ -131,16 +153,30 @@ struct A_Main {
     }
     SettingsRepository.getFirstLaunchDone(context).then((done: boolean) => {
       if (!done && this.shareParseKey === 0) {
-        // 先挂预加载层（蓝色 logo 背景），视频都 prepared 后再显示引导页
-        this.onboardingLoading = true;
-        this.preloadReadyCount = 0;
-        this.preloadDone = false;
-        // 兜底：视频异常/过慢时最多等 8 秒，避免卡在启动页
-        this.preloadTimer = setTimeout(() => {
-          this.finishOnboardingPreload();
-        }, 8000);
+        this.startOnboardingPreload(false);
       }
     });
+  }
+
+  /**
+   * 启动引导预加载。
+   * showUnderlay=true 用于登录成功后的衔接：在登录页仍盖住最上层时，先把引导页与纯蓝预加载层
+   * 同步挂到下面，再收起登录页，避免中间一帧露出任务列表（闪主页面）。
+   */
+  private startOnboardingPreload(showUnderlay: boolean): void {
+    if (showUnderlay) {
+      this.showOnboarding = true;
+    }
+    if (this.onboardingLoading) {
+      return;
+    }
+    this.onboardingLoading = true;
+    this.preloadReadyCount = 0;
+    this.preloadDone = false;
+    // 兜底：视频异常/过慢时最多等 8 秒，避免卡在启动页
+    this.preloadTimer = setTimeout(() => {
+      this.finishOnboardingPreload();
+    }, 8000);
   }
 
   /** 单段视频准备完成 */
@@ -181,7 +217,7 @@ struct A_Main {
       this.toast(shareError);
     }
     // 从后台回来：立刻补一次同步，并重试 Push Token 上报（首次启动时网络可能还没就绪）
-    if (SyncService.enabled && !this.showOnboarding) {
+    if (SyncService.enabled && !this.showOnboarding && !this.showLoginGuide) {
       SyncService.syncOnce(true);
       PushRegistrar.register(true);
     }
@@ -191,7 +227,8 @@ struct A_Main {
     if (this.forwardPulling) {
       return;
     }
-    if (!BackendConfig.hasIdentity() || BackendConfig.baseUrl.length === 0 || this.showOnboarding) {
+    if (!BackendConfig.hasIdentity() || BackendConfig.baseUrl.length === 0
+      || this.showOnboarding || this.showLoginGuide) {
       return;
     }
     this.forwardPulling = true;
@@ -416,6 +453,28 @@ struct A_Main {
     this.store.reconcileReminders();
   }
 
+  /** 登录成功或点“暂不登录”：都只在本机记一次；随后无缝衔接到原有首启功能引导。 */
+  private async finishLoginGuide(): Promise<void> {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    if (context !== undefined) {
+      AccountStore.instance().markGuideSeen(context);
+    }
+    let firstLaunchDone: boolean = true;
+    if (context !== undefined) {
+      try {
+        firstLaunchDone = await SettingsRepository.getFirstLaunchDone(context);
+      } catch (error) {
+        firstLaunchDone = true;
+      }
+    }
+    if (!firstLaunchDone && this.shareParseKey === 0) {
+      // 关键顺序：先把引导页和纯蓝预加载层挂好（仍在登录页下面），最后才撤登录页。
+      this.startOnboardingPreload(true);
+    }
+    this.showLoginGuide = false;
+    this.pullForwarded();
+  }
+
   /** 分享接收：热启动走监听，冷启动先取暂存；同一次分享只消费一次 */
   private setupShare(): void {
     ShareIntake.setListener((payload: SharePayload) => {
@@ -492,6 +551,15 @@ struct A_Main {
     // `store.init` 内部已经跑过一次「已过期」扫描（FE-29：`syncExpiredStatus`），
     // 所以这里不用再单独扫一遍；之后由下面这个 60 秒定时器 + `SyncService` 的 5 秒 tick 持续兜住。
     this.store.init(context);
+    // 顺手清掉「任务已被彻底删除」之后没人引用的截图副本（选图时会复制进 filesDir/media）。
+    // 必须**在 store.init 之后**、且把回收站一起传进去 —— 回收站里的任务还引用着它们的图。
+    TaskMediaCleanupService.sweep(context, this.store.allTasks().concat(this.store.trashList))
+      .then((removed: number) => {
+        hilog.info(DOMAIN, TAG, 'screenshot sweep: removed %{public}d orphan file(s)', removed);
+      })
+      .catch((err: BusinessError) => {
+        hilog.error(DOMAIN, TAG, 'screenshot sweep failed: %{public}s', err.message);
+      });
     this.store.setReminderFailureListener((message: string, code: number) => {
       this.onReminderFailure(message, code);
     });
@@ -829,18 +897,13 @@ struct A_Main {
         })
       }
 
-      // 首次启动预热：沿用系统启动页的蓝底 + logo，等 4 段教程视频都 prepared 再切引导
+      // 首次启动预热：纯蓝背景（已按要求去掉 Z logo），等 4 段教程视频都 prepared 再切引导
       if (this.onboardingLoading) {
         Stack({ alignContent: Alignment.Center }) {
           Column()
             .width('100%')
             .height('100%')
             .backgroundColor('#2176F0')
-
-          Image($r('app.media.startIcon'))
-            .width(120)
-            .height(120)
-            .objectFit(ImageFit.Contain)
 
           // 透明小窗只负责预加载，不播放
           Column() {
@@ -888,6 +951,18 @@ struct A_Main {
         }
         .width('100%')
         .height('100%')
+      }
+
+      // 首次打开 App 的登录页：优先于原有功能引导，作为第一屏全屏显示；可跳过一次。
+      if (this.showLoginGuide) {
+        A_Login({
+          onSuccess: () => {
+            this.finishLoginGuide();
+          },
+          onSkip: () => {
+            this.finishLoginGuide();
+          }
+        })
       }
     }
     .width('100%')

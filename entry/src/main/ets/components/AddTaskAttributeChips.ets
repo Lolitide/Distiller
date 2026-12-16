@@ -41,6 +41,7 @@ import { CenterDialogFrame, DialogTitle } from './CenterDialogFrame';
 import { ThemeStore } from '../utils/Theme';
 import { RepeatRule } from '../model';
 import { TagInputBody } from './TagInputBody';
+import { AccountStore } from '../viewmodel/AccountStore';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'AddTaskAttributeChips';
@@ -131,9 +132,16 @@ export struct AddTaskAttributeChips {
   /** 打开的是哪个面板：`PICKER_NONE` / `PICKER_DUE` / `PICKER_REMIND` / `PICKER_REPEAT` / `PICKER_PRIORITY` / `PICKER_SOURCE` */
   /** 视觉个性化：M3 色系（浮窗底色、勾选色） */
   @Local themeStore: ThemeStore = ThemeStore.instance();
+  /** 登录态：未登录时仅把「AI 总结」动作芯片灰显，点击仍交给上层提示先登录 */
+  @Local accountStore: AccountStore = AccountStore.instance();
   @Local pickerKind: number = PICKER_NONE;
   /** 弹窗 id（openCustomDialog 返回；-1 表示未打开） */
   @Local pickerDialogId: number = -1;
+
+  @Computed
+  get loggedIn(): boolean {
+    return this.accountStore.hasSession();
+  }
   /** 「重要性」锚定浮窗显隐（2026-10-19 从居中弹窗改过来） */
   @Local priorityPopupShown: boolean = false;
   /** 「来源」锚定浮窗显隐 */
@@ -1123,11 +1131,15 @@ export struct AddTaskAttributeChips {
         Chip({
           label: {
             text: this.aiBusy ? '识别中…' : 'AI 总结',
-            fontColor: this.themeStore.scheme.onSecondaryContainer
+            fontColor: this.loggedIn
+              ? this.themeStore.scheme.onSecondaryContainer
+              : this.themeStore.scheme.outline
           },
           size: ChipSize.SMALL,
           allowClose: false,
-          backgroundColor: this.themeStore.scheme.secondaryContainer,
+          backgroundColor: this.loggedIn
+            ? this.themeStore.scheme.secondaryContainer
+            : this.themeStore.scheme.surfaceContainerHighest,
           onClicked: () => {
             if (!this.aiBusy) {
               this.onAiFill();
