@@ -588,6 +588,9 @@ export class TaskListStore {
   /** 后台解析占位卡的标题（列表里第一眼看到的就是它） */
   private static readonly PARSING_TITLE: string = '正在解析中...';
 
+  /** 比 HTTP 读超时多留 10s 的兜底计时器：即便请求 Promise 异常悬挂，结果也会落成可重试的失败卡 */
+  private static readonly PARSE_WATCHDOG_MS: number = 160000;
+
   /** 解析失败卡的标题（2026-11-05 需求方指定的文案：「解析失败」） */
   private static readonly PARSE_FAILED_TITLE: string = '解析失败';
 
@@ -640,38 +643,61 @@ export class TaskListStore {
   /** 占位卡的后续：成功 → 原地换成解析结果；失败 → 改成可点开重试的失败态 */
   private async runBackgroundAiParse(target: Task, text: string, imageUri: string): Promise<void> {
     let result: ManualParseResult;
+    let watchdogTimer: number = -1;
     try {
-      result = imageUri.length > 0
-        ? await ManualParseService.parseImage(imageUri)
-        : await ManualParseService.parseText(text);
+      const work: Promise<ManualParseResult> = imageUri.length > 0
+        ? ManualParseService.parseImage(imageUri)
+        : ManualParseService.parseText(text);
+      const watchdog: Promise<ManualParseResult> = new Promise<ManualParseResult>(
+        (resolve: (value: ManualParseResult) => void) => {
+          watchdogTimer = setTimeout(() => {
+            resolve({ ok: false, message: 'AI 总结超时，请重试', text: '', code: 'timeout' });
+          }, TaskListStore.PARSE_WATCHDOG_MS);
+        });
+      result = await Promise.race<ManualParseResult>([work, watchdog]);
     } catch (error) {
       result = { ok: false, message: '解析时出错了，请重试', text: '' };
+    } finally {
+      if (watchdogTimer >= 0) {
+        clearTimeout(watchdogTimer);
+        watchdogTimer = -1;
+      }
     }
     // 用户可能在解析途中把这张占位卡删了/挪进回收站：找不到就不再回填
     if (!this.containsTask(target.id)) {
       return;
     }
-    if (!result.ok || result.candidate === undefined) {
-      // 2026-11-05 需求方：标题固定「解析失败」，原文留在第二行，右侧给「重新解析」
+    try {
+      if (!result.ok || result.candidate === undefined) {
+        // 2026-11-05 需求方：标题固定「解析失败」，原文留在第二行，右侧给「重新解析」
+        target.parsing = false;
+        target.parseFailed = true;
+        target.name = TaskListStore.PARSE_FAILED_TITLE;
+        target.note = result.message.length > 0 ? result.message : '没能识别出任务内容';
+        this.refreshGroups();
+        this.persist();
+        return;
+      }
+      const raw: string = text.length > 0 ? text : result.text;
+      const mapped: Task = candidateToTask(result.candidate, target.id, raw, true);
+      TaskListStore.mergeIncoming(target, mapped);
+      target.parsing = false;
+      target.parseFailed = false;
+      target.pendingSeen = false;
+      if (result.link !== undefined && result.link.length > 0) {
+        target.linkUrl = result.link;
+      }
+      this.refreshGroups();
+      this.persist();
+    } catch (error) {
+      // 保底：结果映射异常也不能让占位卡永远停在「正在解析中...」
       target.parsing = false;
       target.parseFailed = true;
       target.name = TaskListStore.PARSE_FAILED_TITLE;
-      target.note = result.message.length > 0 ? result.message : '没能识别出任务内容';
+      target.note = '解析结果处理失败，请重新解析';
       this.refreshGroups();
       this.persist();
-      return;
     }
-    const raw: string = text.length > 0 ? text : result.text;
-    const mapped: Task = candidateToTask(result.candidate, target.id, raw, true);
-    TaskListStore.mergeIncoming(target, mapped);
-    target.parsing = false;
-    target.parseFailed = false;
-    target.pendingSeen = false;
-    if (result.link !== undefined && result.link.length > 0) {
-      target.linkUrl = result.link;
-    }
-    this.refreshGroups();
-    this.persist();
   }
 
   /** 这条任务是否还在活跃列表或回收站里 */

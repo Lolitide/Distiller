@@ -16,7 +16,7 @@
  * 「发布、撤销、查询」三个动作，内部走哪条路径由它自己决定——页面与 ViewModel 里
  * 不许出现 `if (用了日历)` 这类分支。
  */
-export { MediaPickResult, pickSingleImage } from './MediaPickService';
+export { MediaPickResult, pickSingleImage, copySharedImageToSandbox } from './MediaPickService';
 export { TaskMediaCleanupService } from './TaskMediaCleanupService';
 export { TaskExpiryService } from './TaskExpiryService';
 export { TaskExportResult, TaskExportService } from './TaskExportService';

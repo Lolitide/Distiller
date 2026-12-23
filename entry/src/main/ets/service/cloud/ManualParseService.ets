@@ -11,9 +11,10 @@ import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { RelayApi } from '../backend/RelayApi';
-import { apiErrorMessage, CandidateItem } from '../backend/BackendTypes';
+import { ApiResult, apiErrorMessage, CandidateItem } from '../backend/BackendTypes';
 import { OcrService } from '../ai/OcrService';
 import { PrivacyConsent } from '../system/PrivacyConsent';
+import { AccountStore } from '../../viewmodel/AccountStore';
 
 const DOMAIN: number = 0x0000;
 const TAG: string = 'ManualParse';
@@ -48,17 +49,37 @@ export class ManualParseService {
     };
   }
 
+  /** AI 解析需要登录：未登录时本地直接拒绝；后端仍会二次校验 Bearer 会话。 */
+  private static loginRequired(message: string, code: string = 'login_required'): ManualParseResult {
+    return { ok: false, message: message, text: '', code: code };
+  }
+
+  private static failMessage<T>(res: ApiResult<T>): string {
+    const code: string = res.error !== undefined ? res.error.code : '';
+    if (code === 'login_required') {
+      return '请先登录后使用 AI 总结功能';
+    }
+    if (code === 'session_invalid') {
+      return '登录状态已失效，请重新登录后使用 AI 功能';
+    }
+    return apiErrorMessage(res);
+  }
+
   static async parseText(text: string): Promise<ManualParseResult> {
     if (!PrivacyConsent.allowed()) {
       return ManualParseService.denied();
+    }
+    if (!AccountStore.instance().hasSession()) {
+      return ManualParseService.loginRequired('请先登录后使用 AI 总结功能');
     }
     const trimmed: string = (text || '').trim();
     if (trimmed.length === 0) {
       return { ok: false, message: '先输入或粘贴一段内容', text: '' };
     }
-    const res = await RelayApi.parseText(trimmed, 'manual_text');
+    const res = await RelayApi.parseText(trimmed, 'manual_text', AccountStore.instance().token);
     if (!res.ok || res.data === undefined) {
-      return { ok: false, message: apiErrorMessage(res), text: '', code: res.error !== undefined ? res.error.code : 'unknown' };
+      const code: string = res.error !== undefined ? res.error.code : 'unknown';
+      return { ok: false, message: ManualParseService.failMessage(res), text: '', code: code };
     }
     return { ok: true, message: '', candidate: res.data.candidate, text: res.data.text };
   }
@@ -67,6 +88,9 @@ export class ManualParseService {
     // 截图解析链路既走端侧 OCR 也走服务端模型，撤回后整条链路一起停
     if (!PrivacyConsent.allowed()) {
       return ManualParseService.denied();
+    }
+    if (!AccountStore.instance().hasSession()) {
+      return ManualParseService.loginRequired('请先登录后使用 AI 总结功能');
     }
     if ((uri || '').length === 0) {
       return { ok: false, message: '先选一张截图', text: '' };
@@ -80,7 +104,7 @@ export class ManualParseService {
     //    这样后端没有多模态模型也能用，流量也更小。
     const localText: string = await OcrService.recognizeUri(uri);
     if (localText.length > 0) {
-      const local = await RelayApi.parseText(localText, 'manual_screenshot');
+      const local = await RelayApi.parseText(localText, 'manual_screenshot', AccountStore.instance().token);
       if (local.ok && local.data !== undefined) {
         return {
           ok: true,
@@ -91,7 +115,13 @@ export class ManualParseService {
         };
       }
       // 端侧识别成功但后端抽取失败：把文字带回去，用户至少能手动改
-      return { ok: false, message: apiErrorMessage(local), text: localText, localOcr: true, code: local.error !== undefined ? local.error.code : 'unknown' };
+      return {
+        ok: false,
+        message: ManualParseService.failMessage(local),
+        text: localText,
+        localOcr: true,
+        code: local.error !== undefined ? local.error.code : 'unknown'
+      };
     }
 
     // ③ 端侧识别不到（模拟器/图片太糊/非文字）：回退到后端多模态 OCR
@@ -99,9 +129,10 @@ export class ManualParseService {
     if (base64.length === 0) {
       return { ok: false, message: '读不到这张图片，请重新选择', text: '' };
     }
-    const res = await RelayApi.parseImage(base64, 'manual_screenshot');
+    const res = await RelayApi.parseImage(base64, 'manual_screenshot', AccountStore.instance().token);
     if (!res.ok || res.data === undefined) {
-      return { ok: false, message: apiErrorMessage(res), text: '', code: res.error !== undefined ? res.error.code : 'unknown' };
+      const code: string = res.error !== undefined ? res.error.code : 'unknown';
+      return { ok: false, message: ManualParseService.failMessage(res), text: '', code: code };
     }
     return { ok: true, message: '', candidate: res.data.candidate, text: res.data.text, localOcr: false };
   }
@@ -111,6 +142,9 @@ export class ManualParseService {
     if (!PrivacyConsent.allowed()) {
       return ManualParseService.denied();
     }
+    if (!AccountStore.instance().hasSession()) {
+      return ManualParseService.loginRequired('请先登录后使用 AI 总结功能');
+    }
     if ((uri || '').length === 0 || (fileName || '').length === 0) {
       return { ok: false, message: '读不到这个文件', text: '' };
     }
@@ -118,13 +152,14 @@ export class ManualParseService {
     if (base64.length === 0) {
       return { ok: false, message: '文件读不到或超过 3MB，请换一个文件', text: '' };
     }
-    const res = await RelayApi.parseFile(base64, fileName, 'manual_file');
+    const res = await RelayApi.parseFile(base64, fileName, 'manual_file', AccountStore.instance().token);
     if (!res.ok || res.data === undefined) {
+      const code: string = res.error !== undefined ? res.error.code : 'unknown';
       return {
         ok: false,
-        message: apiErrorMessage(res),
+        message: ManualParseService.failMessage(res),
         text: '',
-        code: res.error !== undefined ? res.error.code : 'unknown'
+        code: code
       };
     }
     return { ok: true, message: '', candidate: res.data.candidate, text: res.data.text };

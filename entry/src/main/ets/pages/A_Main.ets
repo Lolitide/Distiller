@@ -22,6 +22,7 @@ import { SyncService } from '../service/cloud/SyncService';
 import { PushRegistrar } from '../service/cloud/PushRegistrar';
 import { NotificationService } from '../service/system/NotificationService';
 import { TaskMediaCleanupService } from '../service/system/TaskMediaCleanupService';
+import { copySharedImageToSandbox } from '../service/system';
 import { BackendConfig } from '../service/backend/BackendConfig';
 import { candidateToTask } from '../service/backend/TaskMapper';
 import { ManualParseResult, ManualParseService } from '../service/cloud/ManualParseService';
@@ -78,6 +79,10 @@ struct A_Main {
   private addDraft: AddTaskDraft = new AddTaskDraft();
   /** 分享带入内容后自增，AddTaskSheet 据此自动解析；0 表示普通新建 */
   @Local shareParseKey: number = 0;
+  /** 文本分享保留自动解析；图片分享只回填截图，等待用户手动点击「AI 总结」 */
+  @Local shareAutoParse: boolean = false;
+  /** 图片分享正在异步复制进沙箱：启动门禁先跳过引导/登录，准备完成后再弹出添加任务半模态 */
+  @Local sharePending: boolean = false;
   /** 首次启动引导 */
   @Local showOnboarding: boolean = false;
   /** 首次打开 App 的全蓝登录页：未登录且未选过“暂不登录”时作为第一屏出现一次 */
@@ -132,7 +137,7 @@ struct A_Main {
    *  · 已登录或已经选过“暂不登录” → 直接走原有功能引导与主界面。
    */
   private startupGate(): void {
-    if (this.shareParseKey > 0) {
+    if (this.shareParseKey > 0 || this.sharePending) {
       return;
     }
     const account: AccountStore = AccountStore.instance();
@@ -145,7 +150,7 @@ struct A_Main {
 
   /** 首次启动：没看过功能引导就全屏覆盖；不阻塞列表初始化 */
   private setupOnboarding(): void {
-    if (this.shareParseKey > 0) {
+    if (this.shareParseKey > 0 || this.sharePending) {
       // 从分享冷启动：先处理分享，引导留到下次普通启动
       return;
     }
@@ -154,7 +159,7 @@ struct A_Main {
       return;
     }
     SettingsRepository.getFirstLaunchDone(context).then((done: boolean) => {
-      if (!done && this.shareParseKey === 0) {
+      if (!done && this.shareParseKey === 0 && !this.sharePending) {
         this.startOnboardingPreload(false);
       }
     });
@@ -478,7 +483,7 @@ struct A_Main {
         firstLaunchDone = true;
       }
     }
-    if (!firstLaunchDone && this.shareParseKey === 0) {
+    if (!firstLaunchDone && this.shareParseKey === 0 && !this.sharePending) {
       // 关键顺序：先把引导页和预热层挂好（仍在登录页下面），但登录页保持不动；
       // 等预热完成的回调里再一次性切到引导页，避免中间露出纯蓝背景。
       this.loginHandoffBusy = true;
@@ -506,9 +511,11 @@ struct A_Main {
 
   /** 把分享内容放进「添加任务」确认面，并自动触发一次解析 */
   private openShare(payload: SharePayload): void {
-    // 图片分享：不再拉添加页，直接识别后进「待确认消息」
     if (payload.kind === SHARE_KIND_IMAGE) {
-      this.imageShareToPending(payload.uri);
+      // 图片分享：先把文件复制进沙箱，再自动弹出「添加任务」半模态并回填截图页签。
+      // sharePending 先置位，避免冷启动时启动门禁把登录/引导页盖在分享半模态上。
+      this.sharePending = true;
+      this.prepareImageShare(payload.uri);
       return;
     }
     const context: common.Context | undefined = this.getUIContext().getHostContext();
@@ -518,37 +525,36 @@ struct A_Main {
     this.addDraft.reset();
     this.addDraft.sourceTab = AddTaskSource.TEXT;
     this.addDraft.rawText = payload.text;
+    this.shareAutoParse = true;
     this.shareParseKey = Date.now();
     this.addSheetShown = true;
   }
 
-  private async imageShareToPending(uri: string): Promise<void> {
-    let task: Task | undefined = undefined;
-    try {
-      const parsed: ManualParseResult = await ManualParseService.parseImage(uri);
-      if (parsed.ok && parsed.candidate !== undefined) {
-        task = candidateToTask(parsed.candidate, 0, parsed.text, true);
-      } else if (parsed.text.length > 0) {
-        task = new Task();
-        const first: string = parsed.text.split('\n')[0].trim();
-        task.name = first.length > 0 ? first.substring(0, 20) : '图片消息';
-        task.rawText = parsed.text;
+  private async prepareImageShare(uri: string): Promise<void> {
+    const context: common.Context | undefined = this.getUIContext().getHostContext();
+    let imageUri: string = uri;
+    if (context !== undefined && uri.length > 0) {
+      // 系统分享给的 URI 只有临时授权：复制到应用沙箱后再用于预览 / OCR / 保存任务
+      const copied = copySharedImageToSandbox(context, uri);
+      if (copied.uri.length > 0) {
+        imageUri = copied.uri;
       }
-    } catch (error) {
-      task = undefined;
     }
-    if (task === undefined) {
-      task = new Task();
-      task.name = '图片消息（待核对）';
+    if (imageUri.length === 0) {
+      this.sharePending = false;
+      this.toast('没读到分享的图片，请重试或手动新建');
+      return;
     }
-    task.status = TaskStatus.PENDING_CONFIRM;
-    task.priority = TaskPriority.NORMAL;
-    task.source = TaskSource.SHARE;
-    task.createdAt = Date.now();
-    task.pendingSeen = false;
-    task.pendingSource = 'image';
-    this.store.upsertAll([task]);
-    this.toast('图片已加入「待确认消息」');
+    if (context !== undefined) {
+      DraftRepository.clear(context);
+    }
+    this.addDraft.reset();
+    this.addDraft.sourceTab = AddTaskSource.SCREENSHOT;
+    this.addDraft.imageUri = imageUri;
+    this.sharePending = false;
+    this.shareAutoParse = false;
+    this.shareParseKey = Date.now();
+    this.addSheetShown = true;
   }
 
   /**
@@ -785,6 +791,8 @@ struct A_Main {
    */
   private onAdd(): void {
     this.shareParseKey = 0;
+    this.shareAutoParse = false;
+    this.sharePending = false;
     const context: common.Context | undefined = this.getUIContext().getHostContext();
     if (context !== undefined) {
       // 恢复上次没填完的草稿（没有/损坏就保持空表单）
@@ -804,7 +812,7 @@ struct A_Main {
     AddTaskSheet({
       store: this.store,
       draft: this.addDraft,
-      autoParseKey: this.shareParseKey,
+      autoParseKey: this.shareAutoParse ? this.shareParseKey : 0,
       onSaved: () => {
         // 保存成功：清掉本机草稿 → 收起半模态 + 给一条反馈
         const context: common.Context | undefined = this.getUIContext().getHostContext();
@@ -911,13 +919,20 @@ struct A_Main {
         })
       }
 
-      // 首次启动预热：纯蓝背景（已按要求去掉 Z logo），等 4 段教程视频都 prepared 再切引导
+      // 首次启动预热：应用主色蓝背景 + 白色 Z logo，等 4 段教程视频都 prepared 再切引导
       if (this.onboardingLoading) {
         Stack({ alignContent: Alignment.Center }) {
           Column()
             .width('100%')
             .height('100%')
             .backgroundColor('#2176F0')
+
+          Image($r('app.media.startIcon'))
+            .width(112)
+            .height(112)
+            .objectFit(ImageFit.Contain)
+            .draggable(false)
+            .id('splashLogo')
 
           // 透明小窗只负责预加载，不播放
           Column() {

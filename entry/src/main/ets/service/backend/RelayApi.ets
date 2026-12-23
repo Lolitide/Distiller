@@ -92,28 +92,29 @@ export class RelayApi {
    * 手动添加：文本 → 候选（无状态，不落盘）。
    * `source` 只用于后端标记通道（manual / screenshot…），不参与解析。
    */
-  static async parseText(text: string, source: string): Promise<ApiResult<ParseData>> {
+  static async parseText(text: string, source: string, bearer: string = ''): Promise<ApiResult<ParseData>> {
     return await ApiClient.post<ParseData>(BASE + '/parse', {
       'text': text,
       'source': source
-    }, PARSE_READ_TIMEOUT);
+    }, PARSE_READ_TIMEOUT, bearer);
   }
 
   /** 手动添加：截图 → 后端多模态 OCR → 候选（`capabilities` 不含 `ocr` 时返回 501） */
-  static async parseImage(imageB64: string, source: string): Promise<ApiResult<ParseData>> {
+  static async parseImage(imageB64: string, source: string, bearer: string = ''): Promise<ApiResult<ParseData>> {
     return await ApiClient.post<ParseData>(BASE + '/parse', {
       'image_b64': imageB64,
       'source': source
-    }, PARSE_READ_TIMEOUT);
+    }, PARSE_READ_TIMEOUT, bearer);
   }
 
   /** 手动添加：文件 → 后端抽取文本 → 候选（docx/xlsx/pptx/pdf/txt…） */
-  static async parseFile(fileB64: string, fileName: string, source: string): Promise<ApiResult<ParseData>> {
+  static async parseFile(fileB64: string, fileName: string, source: string,
+    bearer: string = ''): Promise<ApiResult<ParseData>> {
     return await ApiClient.post<ParseData>(BASE + '/parse', {
       'file_b64': fileB64,
       'file_name': fileName,
       'source': source
-    }, PARSE_READ_TIMEOUT);
+    }, PARSE_READ_TIMEOUT, bearer);
   }
 
   static async feedback(body: FeedbackBody): Promise<ApiResult<Record<string, Object>>> {

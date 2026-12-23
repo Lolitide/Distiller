@@ -21,7 +21,11 @@ const READ_TIMEOUT: number = 25000;
  * 实测同一条语料 **25.4s** 才返回 —— 用 25s 的默认值会在返回前一瞬被客户端掐断，
  * 页面显示「连不上服务器」。冷启动/大模型排队时更慢，所以给到 120s。
  */
-export const PARSE_READ_TIMEOUT: number = 120000;
+/**
+ * 手动 /parse：服务端 CPU 模型单次推理上限约 110s，超时会回退规则候选；
+ * 客户端给足 150s（含上传与服务端规则兜底耗时），避免模型正在生成时被提前掐断。
+ */
+export const PARSE_READ_TIMEOUT: number = 150000;
 /** HarmonyOS http 的超时错误码 */
 const ERR_TIMEOUT: number = 2300028;
 

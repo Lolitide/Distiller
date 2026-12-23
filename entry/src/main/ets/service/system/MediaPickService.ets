@@ -87,6 +87,28 @@ export async function pickSingleImage(context: common.Context): Promise<MediaPic
   }
 }
 
+/**
+ * 外部 App 分享进来的图片：与相册选图走同一套沙箱复制逻辑。
+ *
+ * 系统分享的 URI 同样是临时授权，直接给 Image/OCR 用可能失效；这里复制到
+ * `<filesDir>/media/截图-...` 并返回沙箱 file:// URI，供「添加任务」草稿回填。
+ */
+export function copySharedImageToSandbox(context: common.Context, sourceUri: string): MediaPickResult {
+  const result: MediaPickResult = new MediaPickResult();
+  if ((sourceUri || '').length === 0) {
+    result.errorCode = ERROR_COPY_FAILED;
+    return result;
+  }
+  const savedPath: string = copyIntoMediaDir(context, sourceUri);
+  if (savedPath.length === 0) {
+    result.errorCode = ERROR_COPY_FAILED;
+    return result;
+  }
+  result.path = savedPath;
+  result.uri = fileUri.getUriFromPath(savedPath);
+  return result;
+}
+
 /** 把相册里那张图复制到 `<filesDir>/media/`，返回沙箱绝对路径（失败返回空串） */
 function copyIntoMediaDir(context: common.Context, sourceUri: string): string {
   let source: fileIo.File | undefined = undefined;

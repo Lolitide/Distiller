@@ -206,7 +206,10 @@ export struct B_RecycleBin {
     )
   }
 
-  /** 编辑态底部操作条：恢复 / 彻底删除（普通态不出现，页面只留列表） */
+  /**
+   * 编辑态底部操作条：恢复 / 彻底删除（普通态不出现，页面只留列表）。
+   * 底边距按底部控件抬高避让规范取 30vp（不低于 28vp），避免按钮贴住手势条。
+   */
   @Builder
   editActionBar() {
     Row({ space: 12 }) {
@@ -237,7 +240,7 @@ export struct B_RecycleBin {
         })
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 8, bottom: 16 })
+    .padding({ left: 16, right: 16, top: 8, bottom: 30 })
     .backgroundColor(this.themeStore.scheme.surface)
   }
 

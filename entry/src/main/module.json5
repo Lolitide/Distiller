@@ -54,8 +54,8 @@
         "description": "$string:EntryAbility_desc",
         "icon": "$media:layered_image",
         "label": "$string:EntryAbility_label",
-        // 冷启动背景保持全蓝；启动图标用透明占位，避免在登录页之前闪出 Z logo
-        "startWindowIcon": "$media:start_window_blank",
+        // 冷启动蓝色启动窗中间展示白色 Z logo，与应用内启动预热页保持一致
+        "startWindowIcon": "$media:startIcon",
         "startWindowBackground": "$color:start_window_background",
         "exported": true,
         "skills": [
